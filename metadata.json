@@ -1,0 +1,6 @@
+{
+  "name": "Voice Changer Pro",
+  "description": "Real-Time Voice Changer with Effects and Floating Window Mode",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

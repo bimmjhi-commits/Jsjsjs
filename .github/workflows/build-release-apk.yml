@@ -1,0 +1,79 @@
+name: Build Release APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Auto-Generate Keystore Jika Secrets Kosong
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_BASE64 }}
+          STORE_PASS: ${{ secrets.STORE_PASSWORD || 'password123' }}
+          KEY_PASS: ${{ secrets.KEY_PASSWORD || 'password123' }}
+          ALIAS_NAME: ${{ secrets.KEY_ALIAS || 'mykey' }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "Keystore tidak ditemukan, membuat keystore otomatis..."
+            keytool -genkey -v \
+              -keystore release.keystore \
+              -alias "$ALIAS_NAME" \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -storepass "$STORE_PASS" \
+              -keypass "$KEY_PASS" \
+              -dname "CN=VoiceChanger, OU=Dev, O=MyApp, L=Jakarta, ST=Jakarta, C=ID"
+            ACTIVE_ALIAS="$ALIAS_NAME"
+          else
+            echo "Keystore ditemukan di GitHub Secrets, melakukan decode..."
+            printf '%s' "$KEYSTORE_B64" | tr -d '[:space:]' | base64 --decode > release.keystore
+            ACTIVE_ALIAS="$ALIAS_NAME"
+          fi
+
+          # Verifikasi isi keystore & konversi alias ke 'upload' untuk signingConfigs.release di app/build.gradle.kts
+          if keytool -list -keystore release.keystore -storepass "$STORE_PASS" -alias upload >/dev/null 2>&1; then
+            cp release.keystore my-upload-key.jks
+          else
+            keytool -importkeystore \
+              -srckeystore release.keystore \
+              -srcstorepass "$STORE_PASS" \
+              -srcalias "$ACTIVE_ALIAS" \
+              -srckeypass "$KEY_PASS" \
+              -destkeystore my-upload-key.jks \
+              -deststorepass "$STORE_PASS" \
+              -destalias upload \
+              -destkeypass "$KEY_PASS" \
+              -noprompt
+          fi
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build Signed Release APK
+        env:
+          KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD || 'password123' }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || 'password123' }}
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease
+
+      - name: Upload Release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: voice-changer-pro-release-apk
+          path: app/build/outputs/apk/release/*.apk
